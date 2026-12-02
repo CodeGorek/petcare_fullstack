@@ -54,7 +54,7 @@ server {
         try_files /index.html =404;
     }
 
-    location ~ ^/s/[a-f0-9]{32}$ {
+    location ~ "^/s/[a-f0-9]{32}$" {
         try_files /index.html =404;
     }
 
