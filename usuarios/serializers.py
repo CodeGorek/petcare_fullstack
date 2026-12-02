@@ -1,8 +1,11 @@
+from datetime import timedelta
 from django.contrib.auth.models import User
+from django.utils import timezone
 from rest_framework import serializers
+from rest_framework.authtoken.models import Token
 
 from agenda.models import Veterinario
-from .models import NovedadPersonal
+from .models import NovedadPersonal, PerfilColaborador
 
 
 class NovedadPersonalSerializer(serializers.ModelSerializer):
@@ -44,6 +47,10 @@ class UsuarioSerializer(serializers.ModelSerializer):
     ultima_novedad = serializers.SerializerMethodField()
     veterinario_telefono = serializers.SerializerMethodField()
     veterinario_fecha_ingreso = serializers.SerializerMethodField()
+    tipo_jornada = serializers.SerializerMethodField()
+    tipo_jornada_display = serializers.SerializerMethodField()
+    en_linea = serializers.SerializerMethodField()
+    ultima_actividad = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -56,12 +63,43 @@ class UsuarioSerializer(serializers.ModelSerializer):
             'is_staff',
             'is_superuser',
             'is_active',
+            'tipo_jornada',
+            'tipo_jornada_display',
+            'en_linea',
+            'ultima_actividad',
             'estado_laboral',
             'ultima_novedad',
             'veterinario_telefono',
             'veterinario_fecha_ingreso',
         ]
         read_only_fields = fields
+
+    def _perfil(self, obj):
+        if not hasattr(obj, '_cached_perfil'):
+            obj._cached_perfil = getattr(obj, 'perfil_colaborador', None)
+        return obj._cached_perfil
+
+    def get_tipo_jornada(self, obj):
+        p = self._perfil(obj)
+        return p.tipo_jornada if p else 'FULL_TIME'
+
+    def get_tipo_jornada_display(self, obj):
+        p = self._perfil(obj)
+        return p.get_tipo_jornada_display() if p else 'Full-Time (Jornada Completa)'
+
+    def get_en_linea(self, obj):
+        if not obj.is_active:
+            return False
+        p = self._perfil(obj)
+        if not p or not p.ultima_actividad:
+            return False
+        if (timezone.now() - p.ultima_actividad) > timedelta(seconds=60):
+            return False
+        return Token.objects.filter(user=obj).exists()
+
+    def get_ultima_actividad(self, obj):
+        p = self._perfil(obj)
+        return p.ultima_actividad.isoformat() if (p and p.ultima_actividad) else None
 
     def _veterinario_asociado(self, obj):
         if not hasattr(obj, '_cached_vet'):

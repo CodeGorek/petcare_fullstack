@@ -33,6 +33,14 @@ const TIPOS_NOVEDAD = [
   { id: 'REINTEGRO', label: 'Reintegro / Activo' },
 ];
 
+const MODALIDADES_JORNADA = [
+  { id: 'FULL_TIME', label: 'Full-Time (Jornada Completa)' },
+  { id: 'PART_TIME', label: 'Part-Time (Media Jornada)' },
+  { id: 'TURNOS_URGENCIA', label: 'Turnos / Urgencia 24h' },
+  { id: 'HONORARIOS', label: 'Honorarios / Especialista Externo' },
+  { id: 'PRACTICANTE', label: 'Práctica / Internado Clínico' },
+];
+
 export default function UsuariosView({
   token,
   usuarios = [],
@@ -57,6 +65,7 @@ export default function UsuariosView({
     email: '',
     telefono: '+569',
     rol: 'VETERINARIO',
+    tipo_jornada: 'FULL_TIME',
     especialidad: 'GENERAL',
     fecha_ingreso: hoy,
     hora_inicio: '09:00',
@@ -88,6 +97,7 @@ export default function UsuariosView({
 
   const personalGestionable = usuarios.filter((u) => !u.is_superuser);
   const conteoEstados = {
+    enLinea: usuarios.filter((u) => u.en_linea).length,
     activos: usuarios.filter((u) => u.is_active && (!u.estado_laboral || u.estado_laboral === 'ACTIVO')).length,
     permisos: usuarios.filter((u) => ['LICENCIA', 'VACACIONES'].includes(u.estado_laboral)).length,
     faltas: novedades.filter((n) => n.tipo === 'FALTA').length,
@@ -114,6 +124,7 @@ export default function UsuariosView({
         email: '',
         telefono: '+569',
         rol: 'VETERINARIO',
+        tipo_jornada: 'FULL_TIME',
         especialidad: 'GENERAL',
         fecha_ingreso: hoy,
         hora_inicio: '09:00',
@@ -147,6 +158,23 @@ export default function UsuariosView({
     }
   }
 
+  async function cambiarJornadaUsuario(u, nuevaJornada) {
+    setBusy(true);
+    try {
+      await apiRequest(`/usuarios/${u.id}/cambiar-jornada/`, {
+        method: 'PATCH',
+        token,
+        body: { tipo_jornada: nuevaJornada },
+      });
+      onNotify?.('ok', `Jornada laboral de "${u.username}" actualizada.`);
+      await onReload?.();
+    } catch (err) {
+      onNotify?.('error', err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function toggleActivo(u) {
     setBusy(true);
     try {
@@ -175,9 +203,17 @@ export default function UsuariosView({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="bg-slate-900 text-white rounded-2xl p-4 border border-emerald-500/30 shadow-xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-emerald-300">En Línea Ahora</p>
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+          </div>
+          <p className="text-2xl font-extrabold text-white mt-1">{conteoEstados.enLinea}</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">Tiempo real · latido activo</p>
+        </div>
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs">
-          <p className="text-xs font-semibold text-slate-500">Colaboradores Activos</p>
+          <p className="text-xs font-semibold text-slate-500">Cuentas Habilitadas</p>
           <p className="text-2xl font-extrabold text-emerald-700 mt-1">{conteoEstados.activos}</p>
         </div>
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs">
@@ -280,6 +316,26 @@ export default function UsuariosView({
               <select className={inputCls} value={form.rol} onChange={(e) => setForm({ ...form, rol: e.target.value })}>
                 <option value="VETERINARIO">Médico Veterinario (Con Agenda)</option>
                 <option value="RECEPCION">Recepción / Asistente Clínico</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Modalidad de Jornada / Contrato</label>
+              <select
+                className={inputCls}
+                value={form.tipo_jornada}
+                onChange={(e) => {
+                  const j = e.target.value;
+                  setForm((f) => ({
+                    ...f,
+                    tipo_jornada: j,
+                    hora_inicio: j === 'PART_TIME' ? '09:00' : f.hora_inicio,
+                    hora_fin: j === 'PART_TIME' ? '14:00' : j === 'FULL_TIME' ? '18:00' : f.hora_fin,
+                  }));
+                }}
+              >
+                {MODALIDADES_JORNADA.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
               </select>
             </div>
             {form.rol === 'VETERINARIO' && (
@@ -419,9 +475,10 @@ export default function UsuariosView({
               <tr>
                 <th className="px-4 py-3">Usuario</th>
                 <th className="px-4 py-3">Nombre y Correo</th>
-                <th className="px-4 py-3">Rol</th>
+                <th className="px-4 py-3">Rol y Jornada</th>
                 <th className="px-4 py-3">Situación Laboral</th>
-                <th className="px-4 py-3">Acceso</th>
+                <th className="px-4 py-3">Conexión Tiempo Real</th>
+                <th className="px-4 py-3">Permiso Cuenta</th>
                 <th className="px-4 py-3 text-right">Acciones</th>
               </tr>
             </thead>
@@ -446,16 +503,29 @@ export default function UsuariosView({
                       </a>
                     )}
                   </td>
-                  <td className="px-4 py-3">
-                    {u.is_superuser ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-violet-50 text-violet-700 border border-violet-200">
-                        <ShieldCheck className="w-3 h-3" /> Administrador Root
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
-                        Equipo Clínico
-                      </span>
-                    )}
+                  <td className="px-4 py-3 space-y-1.5">
+                    <div>
+                      {u.is_superuser ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-violet-50 text-violet-700 border border-violet-200">
+                          <ShieldCheck className="w-3 h-3" /> Administrador Root
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
+                          Equipo Clínico
+                        </span>
+                      )}
+                    </div>
+                    <select
+                      aria-label={`Jornada de ${u.username}`}
+                      disabled={busy}
+                      value={u.tipo_jornada || 'FULL_TIME'}
+                      onChange={(e) => cambiarJornadaUsuario(u, e.target.value)}
+                      className="block text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 cursor-pointer"
+                    >
+                      {MODALIDADES_JORNADA.map((m) => (
+                        <option key={m.id} value={m.id}>{m.label}</option>
+                      ))}
+                    </select>
                   </td>
                   <td className="px-4 py-3">
                     <span
@@ -471,8 +541,36 @@ export default function UsuariosView({
                       </div>
                     )}
                   </td>
-                  <td className="px-4 py-3">
-                    <EstadoBadge estado={u.is_active ? 'ACTIVO' : 'INACTIVO'} />
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    {u.en_linea ? (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        En línea ahora
+                      </span>
+                    ) : (
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
+                          <span className="w-2 h-2 rounded-full bg-slate-400" />
+                          Desconectado
+                        </span>
+                        {u.ultima_actividad && (
+                          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                            Últ. vez: {new Date(u.ultima_actividad).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    <span
+                      className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        u.is_active
+                          ? 'bg-sky-50 text-sky-700 border-sky-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200'
+                      }`}
+                    >
+                      {u.is_active ? 'Habilitada' : 'Bloqueada'}
+                    </span>
                   </td>
                   <td className="px-4 py-3 text-right">
                     {u.is_superuser || u.id === currentUserId ? (

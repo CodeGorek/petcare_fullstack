@@ -1,8 +1,48 @@
+from datetime import timedelta
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from agenda.models import Veterinario
+
+
+class PerfilColaborador(models.Model):
+    """Contract schedule modality (Full-Time, Part-Time, etc.) and real-time online presence."""
+
+    MODALIDADES_JORNADA = [
+        ('FULL_TIME', 'Full-Time (Jornada Completa)'),
+        ('PART_TIME', 'Part-Time (Media Jornada)'),
+        ('TURNOS_URGENCIA', 'Turnos / Urgencia 24h'),
+        ('HONORARIOS', 'Honorarios / Especialista Externo'),
+        ('PRACTICANTE', 'Práctica / Internado Clínico'),
+    ]
+
+    usuario = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='perfil_colaborador',
+    )
+    tipo_jornada = models.CharField(
+        'Modalidad de Jornada',
+        max_length=24,
+        choices=MODALIDADES_JORNADA,
+        default='FULL_TIME',
+    )
+    ultima_actividad = models.DateTimeField('Última Actividad Real', null=True, blank=True, db_index=True)
+
+    class Meta:
+        verbose_name = 'Perfil Laboral y Presencia'
+        verbose_name_plural = 'Perfiles Laborales y Presencia'
+
+    @property
+    def en_linea_ahora(self) -> bool:
+        if not self.usuario.is_active or not self.ultima_actividad:
+            return False
+        return (timezone.now() - self.ultima_actividad) <= timedelta(seconds=60)
+
+    def __str__(self):
+        return f'{self.usuario.username} · {self.get_tipo_jornada_display()}'
 
 
 class NovedadPersonal(models.Model):
@@ -56,6 +96,7 @@ class NovedadPersonal(models.Model):
             if self.tipo in ('RENUNCIA', 'DESPIDO'):
                 self.usuario.is_active = False
                 self.usuario.save(update_fields=['is_active'])
+                PerfilColaborador.objects.filter(usuario=self.usuario).update(ultima_actividad=None)
                 if self.usuario.email:
                     Veterinario.objects.filter(email=self.usuario.email).update(activo=False)
             elif self.tipo == 'REINTEGRO':

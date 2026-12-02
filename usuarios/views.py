@@ -20,7 +20,7 @@ from agenda.models import Veterinario
 from nucleo.security import registrar_auditoria, validar_fortaleza_password
 from nucleo.totp import verificar_totp
 from .forms import CrearProfesionalForm
-from .models import NovedadPersonal
+from .models import NovedadPersonal, PerfilColaborador
 from .permissions import EsRootPermission, es_root
 from .serializers import NovedadPersonalSerializer, UsuarioSerializer
 
@@ -69,6 +69,10 @@ def _crear_cuenta_profesional(cd):
         is_staff=False,
         is_superuser=False,
     )
+    PerfilColaborador.objects.update_or_create(
+        usuario=nuevo_user,
+        defaults={'tipo_jornada': cd.get('tipo_jornada') or 'FULL_TIME'},
+    )
     if cd['rol'] == 'VETERINARIO':
         Veterinario.objects.update_or_create(
             rut=cd['rut'],
@@ -115,7 +119,7 @@ class UsuarioViewSet(
     mixins.CreateModelMixin,
     viewsets.GenericViewSet,
 ):
-    queryset = User.objects.all().order_by('-is_superuser', 'username')
+    queryset = User.objects.select_related('perfil_colaborador').all().order_by('-is_superuser', 'username')
     serializer_class = UsuarioSerializer
     permission_classes = [EsRootPermission]
 
@@ -128,6 +132,7 @@ class UsuarioViewSet(
             'email': request.data.get('email', ''),
             'telefono': request.data.get('telefono', '+569'),
             'rol': request.data.get('rol', 'VETERINARIO'),
+            'tipo_jornada': request.data.get('tipo_jornada') or 'FULL_TIME',
             'especialidad': request.data.get('especialidad') or 'GENERAL',
             'fecha_ingreso': request.data.get('fecha_ingreso') or '',
             'hora_inicio': request.data.get('hora_inicio') or '09:00',
@@ -146,9 +151,27 @@ class UsuarioViewSet(
             categoria='USUARIOS_RRHH',
             nivel='INFO',
             accion=f'Cuenta profesional "{nuevo_user.username}" creada',
-            detalle=f'Rol: {data["rol"]} · RUT: {data["rut"]}',
+            detalle=f'Rol: {data["rol"]} · Jornada: {data["tipo_jornada"]} · RUT: {data["rut"]}',
         )
         return Response(self.get_serializer(nuevo_user).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['patch'], url_path='cambiar-jornada')
+    def cambiar_jornada(self, request, pk=None):
+        """Update contract work modality (Full-Time, Part-Time, Shifts, etc.) for a staff account."""
+        usuario = self.get_object()
+        nueva = (request.data.get('tipo_jornada') or '').strip().upper()
+        validas = {k for k, _ in PerfilColaborador.MODALIDADES_JORNADA}
+        if nueva not in validas:
+            return Response({'detail': 'Modalidad de jornada inválida.'}, status=status.HTTP_400_BAD_REQUEST)
+        PerfilColaborador.objects.update_or_create(usuario=usuario, defaults={'tipo_jornada': nueva})
+        usuario.refresh_from_db()
+        registrar_auditoria(
+            request,
+            categoria='USUARIOS_RRHH',
+            nivel='INFO',
+            accion=f'Jornada laboral de "{usuario.username}" actualizada a {nueva}',
+        )
+        return Response(self.get_serializer(usuario).data)
 
     @action(detail=True, methods=['post'], url_path='toggle-activo')
     def toggle_activo(self, request, pk=None):
@@ -163,6 +186,7 @@ class UsuarioViewSet(
         usuario.save(update_fields=['is_active'])
         if not usuario.is_active:
             Token.objects.filter(user=usuario).delete()
+            PerfilColaborador.objects.filter(usuario=usuario).update(ultima_actividad=None)
         registrar_auditoria(
             request,
             categoria='USUARIOS_RRHH',
@@ -261,6 +285,11 @@ def api_login(request):
     if not created and ttl_hours > 0 and token.created < timezone.now() - timedelta(hours=ttl_hours):
         token.delete()
         token = Token.objects.create(user=user)
+    PerfilColaborador.objects.update_or_create(
+        usuario=user,
+        defaults={'ultima_actividad': timezone.now()},
+    )
+    user.refresh_from_db()
     registrar_auditoria(
         request,
         usuario=user,
@@ -310,4 +339,5 @@ def api_logout(request):
         accion=f'Cierre de sesión ({request.user.username})',
     )
     Token.objects.filter(user=request.user).delete()
+    PerfilColaborador.objects.filter(usuario=request.user).update(ultima_actividad=None)
     return Response({'detail': 'Sesión cerrada correctamente.'})

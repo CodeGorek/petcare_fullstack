@@ -60,6 +60,7 @@ export default function Layout({
   user,
   health,
   refreshing,
+  ultimaSincronizacion = '',
   onLogout,
   onRefresh,
   onOpenReportes,
@@ -254,9 +255,15 @@ export default function Layout({
                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                   : 'bg-rose-50 text-rose-700 border border-rose-200'
               }`}
+              title={ultimaSincronizacion ? `Sincronizado en tiempo real a las ${ultimaSincronizacion}` : 'Estado RDS'}
             >
+              <span className={`w-2 h-2 rounded-full ${health?.status === 'ok' ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
               <Database className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">{health?.status === 'ok' ? 'RDS Activo' : 'Sin conexión'}</span>
+              <span className="hidden md:inline">
+                {health?.status === 'ok'
+                  ? `En Vivo${ultimaSincronizacion ? ` · ${ultimaSincronizacion}` : ''}`
+                  : 'Sin conexión'}
+              </span>
             </span>
             <button
               onClick={onRefresh}

@@ -60,6 +60,7 @@ class UsuariosTests(TestCase):
                 'telefono': '+56999887766',
                 'fecha_ingreso': str(date.today()),
                 'rol': 'VETERINARIO',
+                'tipo_jornada': 'PART_TIME',
                 'especialidad': 'CIRUGIA',
                 'hora_inicio': '09:00',
                 'hora_fin': '18:00',
@@ -67,6 +68,8 @@ class UsuariosTests(TestCase):
             content_type='application/json',
         )
         self.assertEqual(creado.status_code, 201)
+        self.assertEqual(creado.json()['tipo_jornada'], 'PART_TIME')
+        self.assertFalse(creado.json()['en_linea'])
         self.assertEqual(creado.json()['veterinario_telefono'], '+56999887766')
         self.assertEqual(creado.json()['veterinario_fecha_ingreso'], str(date.today()))
         self.assertTrue(User.objects.filter(username='dr.nuevo', is_superuser=False).exists())

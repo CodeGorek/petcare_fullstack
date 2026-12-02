@@ -270,7 +270,7 @@ def obtener_dataset_modulo(modulo: str):
         }
 
     if modulo == 'personal':
-        usuarios = list(User.objects.all().order_by('-is_superuser', 'username'))
+        usuarios = list(User.objects.select_related('perfil_colaborador').all().order_by('-is_superuser', 'username'))
         vets_por_email = {v.email.lower(): v for v in Veterinario.objects.all() if v.email}
         ultimas_nov = {}
         for nov in NovedadPersonal.objects.select_related('usuario').all():
@@ -281,35 +281,39 @@ def obtener_dataset_modulo(modulo: str):
         for u in usuarios:
             vet = vets_por_email.get((u.email or '').lower())
             nov = ultimas_nov.get(u.id)
+            perfil = getattr(u, 'perfil_colaborador', None)
+            jornada_txt = perfil.get_tipo_jornada_display() if perfil else 'Full-Time (Jornada Completa)'
+            online_txt = 'EN LINEA' if (perfil and perfil.en_linea_ahora) else 'DESCONECTADO'
             situacion = nov.tipo if nov else ('ACTIVO' if u.is_active else 'INACTIVO')
             rows.append([
                 u.username,
                 u.first_name or u.username,
                 u.email or '—',
                 'Administrador Root' if u.is_superuser else ('Veterinario' if vet else 'Equipo Clínico'),
+                jornada_txt,
                 vet.get_especialidad_display() if vet else 'Administración / Recepción',
                 vet.telefono if vet and vet.telefono else '—',
                 vet.fecha_ingreso.strftime('%d/%m/%Y') if vet and vet.fecha_ingreso else '—',
                 situacion,
-                'ACTIVO' if u.is_active else 'INACTIVO',
+                online_txt,
             ])
         return {
             'id': 'personal',
             'sheet_name': 'Personal y RRHH',
-            'titulo': 'Nómina de Usuarios, Especialistas y Control de Asistencia',
+            'titulo': 'Nómina de Usuarios, Jornadas Laborales y Conexión en Tiempo Real',
             'kpis': [
                 ('Total Usuarios', str(len(usuarios))),
-                ('Cuentas Activas', str(activos)),
+                ('Cuentas Habilitadas', str(activos)),
                 ('Cuentas Inactivas', str(len(usuarios) - activos)),
                 ('Novedades RRHH', str(NovedadPersonal.objects.count())),
             ],
             'columns': [
-                'Usuario', 'Nombre Completo', 'Correo Institucional', 'Rol',
-                'Especialidad / Área', 'WhatsApp', 'Fecha Ingreso', 'Situación Laboral', 'Acceso',
+                'Usuario', 'Nombre Completo', 'Correo Institucional', 'Rol', 'Jornada / Contrato',
+                'Especialidad / Área', 'WhatsApp', 'Fecha Ingreso', 'Situación Laboral', 'Conexión Ahora',
             ],
             'rows': rows,
             'currency_cols': set(),
-            'status_col': 7,
+            'status_col': 8,
             'totals_row': None,
         }
 

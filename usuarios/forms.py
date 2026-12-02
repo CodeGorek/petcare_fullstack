@@ -4,6 +4,7 @@ from django.contrib.auth.models import User
 from agenda.models import Veterinario
 from nucleo.forms import BootstrapFormMixin
 from nucleo.validators import validar_rut_chileno
+from .models import PerfilColaborador
 
 
 class CrearProfesionalForm(BootstrapFormMixin, forms.Form):
@@ -18,6 +19,12 @@ class CrearProfesionalForm(BootstrapFormMixin, forms.Form):
     email = forms.EmailField(label='Correo Institucional', widget=forms.EmailInput(attrs={'placeholder': 'profesional@petcare.cl'}))
     telefono = forms.CharField(label='WhatsApp / Teléfono', max_length=20, required=False, initial='+569', widget=forms.TextInput(attrs={'placeholder': '+56912345678'}))
     rol = forms.ChoiceField(label='Rol en el Sistema', choices=ROL_CHOICES)
+    tipo_jornada = forms.ChoiceField(
+        label='Modalidad de Jornada',
+        choices=PerfilColaborador.MODALIDADES_JORNADA,
+        required=False,
+        initial='FULL_TIME',
+    )
     especialidad = forms.ChoiceField(label='Especialidad Médica', choices=Veterinario.ESPECIALIDADES, required=False)
     fecha_ingreso = forms.DateField(label='Fecha de Ingreso', required=False, widget=forms.DateInput(attrs={'type': 'date'}))
     hora_inicio = forms.TimeField(label='Inicio Jornada', initial='09:00', widget=forms.TimeInput(attrs={'type': 'time'}))

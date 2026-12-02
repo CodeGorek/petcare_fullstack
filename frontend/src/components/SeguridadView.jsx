@@ -91,6 +91,12 @@ export default function SeguridadView({ token, onNotify }) {
 
   useEffect(() => {
     cargarSeguridad();
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        cargarSeguridad();
+      }
+    }, 10000);
+    return () => clearInterval(t);
   }, [cargarSeguridad]);
 
   async function exportarBitacora(formato) {

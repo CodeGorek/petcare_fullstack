@@ -31,6 +31,7 @@ import CentroReportesModal from './components/CentroReportesModal.jsx';
 import { BrandMark, btnEmerald, inputCls } from './components/UiParts.jsx';
 
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const REALTIME_POLL_MS = 8000;
 
 function readInitialUser() {
   try {
@@ -68,6 +69,7 @@ export default function App() {
   const [credenciales, setCredenciales] = useState({ username: '', password: '', codigo_2fa: '' });
   const [requiere2FA, setRequiere2FA] = useState(false);
   const [cargando, setCargando] = useState(false);
+  const [ultimaSincronizacion, setUltimaSincronizacion] = useState('');
   const [modalReportes, setModalReportes] = useState({ abierto: false, tab: 'exportar' });
 
   useEffect(() => {
@@ -184,9 +186,9 @@ export default function App() {
   }, [token, user]);
 
   const cargarTodo = useCallback(
-    async (activeToken, activeUser) => {
+    async (activeToken, activeUser, { silent = false } = {}) => {
       if (!activeToken) return;
-      setCargando(true);
+      if (!silent) setCargando(true);
       try {
         const metricas = await apiRequest('/metricas/', { token: activeToken });
         let extra = {};
@@ -248,23 +250,31 @@ export default function App() {
           }
         }
         setDatos({ metricas, ...extra });
+        setUltimaSincronizacion(
+          new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        );
       } catch (err) {
         if (err.status === 401) {
           limpiarSesionLocal('Tu sesión expiró o fue revocada por seguridad. Ingresa nuevamente.');
           return;
         }
-        setAviso({ tipo: 'error', texto: err.message });
+        if (!silent) setAviso({ tipo: 'error', texto: err.message });
       } finally {
-        setCargando(false);
+        if (!silent) setCargando(false);
       }
     },
     [limpiarSesionLocal]
   );
 
   useEffect(() => {
-    if (token && !routeError) {
-      cargarTodo(token, user);
-    }
+    if (!token || routeError) return undefined;
+    cargarTodo(token, user);
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        cargarTodo(token, user, { silent: true });
+      }
+    }, REALTIME_POLL_MS);
+    return () => clearInterval(intervalId);
   }, [token, user, routeError, cargarTodo]);
 
   async function handleCreate(endpoint, body, successMsg) {
@@ -452,6 +462,7 @@ export default function App() {
       user={user}
       health={health}
       refreshing={cargando}
+      ultimaSincronizacion={ultimaSincronizacion}
       onLogout={handleLogout}
       onRefresh={() => cargarTodo(token, user)}
       onOpenReportes={(tabElegido = 'exportar') => setModalReportes({ abierto: true, tab: tabElegido })}
