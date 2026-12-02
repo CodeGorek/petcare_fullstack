@@ -38,13 +38,32 @@ sudo tee /etc/nginx/sites-available/petcare-frontend > /dev/null << 'NGXEOF'
 server {
     listen 80;
     server_name _;
+    server_tokens off;
 
     root /var/www/petcare-frontend;
     index index.html;
 
-    location / {
-        try_files $uri $uri/ /index.html;
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(self), usb=()" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+
+    # Entrada principal y rutas selladas con hash SHA-256 (/s/<32-hex>)
+    location = / {
+        try_files /index.html =404;
     }
+
+    location ~ ^/s/[a-f0-9]{32}$ {
+        try_files /index.html =404;
+    }
+
+    # Recursos estáticos compilados (JS/CSS/SVG); cualquier ruta inventada responde HTTP 404 real con vista React 404
+    location / {
+        try_files $uri =404;
+    }
+
+    error_page 404 /index.html;
 }
 NGXEOF
 
@@ -54,5 +73,5 @@ sudo nginx -t
 sudo systemctl restart nginx
 
 echo "===================================================="
-echo "FRONTEND DESACOPLADO ACTIVO EN EL PUERTO 80"
+echo "FRONTEND DESACOPLADO ACTIVO EN EL PUERTO 80 (CON 404 ESTRICTO + HASH)"
 echo "===================================================="

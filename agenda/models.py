@@ -187,3 +187,158 @@ class RecordatorioVacuna(models.Model):
 
     def __str__(self):
         return f"{self.get_tipo_display()}: {self.nombre_vacuna_control} - {self.mascota.nombre} ({self.fecha_programada})"
+
+
+class CanilHospitalizacion(models.Model):
+    ZONAS = [
+        ('CANILES', 'Hospitalización Canina'),
+        ('GATIL', 'Gatil Clínico (Felinos)'),
+        ('UCI', 'UCI / Cuidados Intensivos'),
+        ('AISLAMIENTO', 'Aislamiento Infeccioso'),
+    ]
+    ESTADOS = [
+        ('DISPONIBLE', 'Disponible'),
+        ('OCUPADO', 'Ocupado'),
+        ('LIMPIEZA', 'En Sanitización'),
+        ('AISLAMIENTO', 'Ocupado Aislamiento'),
+    ]
+    codigo = models.CharField('Código Canil / Jaula', max_length=16, unique=True)
+    nombre = models.CharField('Nombre / Ubicación', max_length=80)
+    zona = models.CharField('Zona Clínica', max_length=20, choices=ZONAS, default='CANILES')
+    capacidad_kg = models.DecimalField(
+        'Capacidad Máx. (kg)',
+        max_digits=5,
+        decimal_places=1,
+        default=Decimal('35.0'),
+        validators=[MinValueValidator(Decimal('1.0')), MaxValueValidator(Decimal('150.0'))],
+    )
+    estado = models.CharField('Estado Actual', max_length=16, choices=ESTADOS, default='DISPONIBLE')
+
+    class Meta:
+        ordering = ['codigo']
+        verbose_name = 'Canil de Hospitalización'
+        verbose_name_plural = 'Caniles y Jaulas de Hospitalización'
+
+    def __str__(self):
+        return f'{self.codigo} · {self.nombre} ({self.get_estado_display()})'
+
+
+class Hospitalizacion(models.Model):
+    NIVELES = [
+        ('ESTABLE', 'Estable / Evolución Favorable'),
+        ('OBSERVACION', 'Observación Continua'),
+        ('CRITICO_UCI', 'Crítico / Monitoreo UCI'),
+    ]
+    canil = models.ForeignKey(
+        CanilHospitalizacion,
+        on_delete=models.PROTECT,
+        related_name='internaciones',
+        verbose_name='Canil Asignado',
+    )
+    mascota = models.ForeignKey(
+        Mascota,
+        on_delete=models.PROTECT,
+        related_name='hospitalizaciones',
+        verbose_name='Paciente Internado',
+    )
+    veterinario = models.ForeignKey(
+        Veterinario,
+        on_delete=models.PROTECT,
+        related_name='hospitalizaciones_a_cargo',
+        verbose_name='Médico Tratante',
+    )
+    motivo_ingreso = models.CharField('Motivo de Internación', max_length=220)
+    protocolo_medicacion = models.CharField('Medicación y Horarios', max_length=240)
+    fluidoterapia_dieta = models.CharField('Fluidoterapia / Dieta', max_length=200, blank=True)
+    signos_vitales = models.CharField(
+        'Últimos Signos Vitales',
+        max_length=180,
+        default='FC 100 lpm · FR 22 rpm · T° 38.5 °C',
+    )
+    nivel_cuidado = models.CharField('Nivel de Criticidad', max_length=16, choices=NIVELES, default='OBSERVACION')
+    activa = models.BooleanField('Internación Activa', default=True)
+    fecha_ingreso = models.DateTimeField(auto_now_add=True)
+    fecha_alta = models.DateTimeField(null=True, blank=True)
+    indicaciones_alta = models.TextField('Epicrisis / Indicaciones de Alta', blank=True)
+
+    class Meta:
+        ordering = ['-activa', '-fecha_ingreso']
+        verbose_name = 'Hospitalización Clínica'
+        verbose_name_plural = 'Hospitalizaciones Clínicas'
+
+    def clean(self):
+        if self.activa:
+            ocupado = Hospitalizacion.objects.filter(canil_id=self.canil_id, activa=True).exclude(pk=self.pk)
+            if ocupado.exists():
+                raise ValidationError({'canil': 'Este canil ya mantiene un paciente hospitalizado activo.'})
+            duplicada = Hospitalizacion.objects.filter(mascota_id=self.mascota_id, activa=True).exclude(pk=self.pk)
+            if duplicada.exists():
+                raise ValidationError({'mascota': 'El paciente ya registra una hospitalización activa.'})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+        if self.activa:
+            nuevo_estado = 'AISLAMIENTO' if self.canil.zona == 'AISLAMIENTO' else 'OCUPADO'
+            if self.canil.estado != nuevo_estado:
+                self.canil.estado = nuevo_estado
+                self.canil.save(update_fields=['estado'])
+        else:
+            otras = Hospitalizacion.objects.filter(canil=self.canil, activa=True).exclude(pk=self.pk).exists()
+            if not otras and self.canil.estado in ('OCUPADO', 'AISLAMIENTO'):
+                self.canil.estado = 'DISPONIBLE'
+                self.canil.save(update_fields=['estado'])
+
+    def __str__(self):
+        estado = 'ACTIVA' if self.activa else 'ALTA'
+        return f'[{estado}] {self.mascota.nombre} en {self.canil.codigo}'
+
+
+class ConsentimientoQuirurgico(models.Model):
+    mascota = models.ForeignKey(
+        Mascota,
+        on_delete=models.PROTECT,
+        related_name='consentimientos',
+        verbose_name='Paciente',
+    )
+    veterinario = models.ForeignKey(
+        Veterinario,
+        on_delete=models.PROTECT,
+        related_name='consentimientos_emitidos',
+        verbose_name='Cirujano / Profesional Responsable',
+    )
+    procedimiento = models.CharField('Procedimiento Quirúrgico o Anestésico', max_length=180)
+    riesgos_aceptados = models.TextField(
+        'Riesgos Clínicos Informados',
+        default=(
+            'Declaro haber sido informado(a) sobre los riesgos inherentes a la anestesia general/sedación, '
+            'reacciones medicamentosas idiosincráticas, hemorragia e infección postoperatoria, autorizando al '
+            'equipo médico de PetCare Cloud a efectuar las maniobras necesarias para resguardar la vida del paciente.'
+        ),
+    )
+    autoriza_examenes_previos = models.BooleanField('Autoriza perfil prequirúrgico', default=True)
+    nombre_firmante = models.CharField('Nombre Tutor Firmante', max_length=120, validators=[nombre_validator])
+    rut_firmante = models.CharField('RUT Tutor Firmante', max_length=12, validators=[validar_rut_chileno])
+    firma_base64 = models.TextField('Trazo Firma Digital PNG (Base64)')
+    sha256_sello = models.CharField('Sello Criptográfico SHA-256', max_length=64)
+    ip_firmante = models.CharField('IP Registro', max_length=64, blank=True)
+    firmado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-firmado_en']
+        verbose_name = 'Consentimiento Informado Quirúrgico'
+        verbose_name_plural = 'Consentimientos Informados Firmados'
+
+    def clean(self):
+        if self.rut_firmante:
+            self.rut_firmante = self.rut_firmante.upper().replace('.', '').replace(' ', '')
+        if not str(self.firma_base64 or '').startswith('data:image/png;base64,'):
+            raise ValidationError({'firma_base64': 'Debes estampar una firma digital válida en el recuadro.'})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f'Consentimiento #{self.id} · {self.mascota.nombre} ({self.procedimiento})'
+

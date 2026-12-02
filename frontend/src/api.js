@@ -42,9 +42,14 @@ export async function apiRequest(endpoint, { method = 'GET', token = '', body = 
   return data;
 }
 
-export async function apiUploadFile(endpoint, { token = '', file, fieldName = 'foto' } = {}) {
+export async function apiUploadFile(endpoint, { token = '', file, fieldName = 'foto', extraFields = {} } = {}) {
   const formData = new FormData();
   formData.append(fieldName, file);
+  for (const [key, value] of Object.entries(extraFields)) {
+    if (value !== undefined && value !== null && value !== '') {
+      formData.append(key, String(value));
+    }
+  }
   const headers = {};
   if (token) {
     headers.Authorization = `Token ${token}`;
@@ -63,6 +68,45 @@ export async function apiUploadFile(endpoint, { token = '', file, fieldName = 'f
     throw error;
   }
   return data;
+}
+
+export async function apiDownloadBlob(endpoint, { token = '', fallbackFilename = 'reporte_petcare' } = {}) {
+  const headers = {};
+  if (token) {
+    headers.Authorization = `Token ${token}`;
+  }
+  const response = await fetch(`${API_URL}${endpoint}`, { method: 'GET', headers });
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    const error = new Error(formatApiError(errData, response.status));
+    error.status = response.status;
+    throw error;
+  }
+
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const sha256 = response.headers.get('X-Integrity-SHA256') || '';
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  const filename = match ? match[1] : fallbackFilename;
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+  return { filename, sha256 };
+}
+
+export function reportFrontend404(ruta, motivo) {
+  fetch(`${API_URL}/seguridad/registrar-404/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ruta: String(ruta || '').slice(0, 240), motivo: String(motivo || '').slice(0, 160) }),
+  }).catch(() => {});
 }
 
 export function formatClp(valor) {

@@ -14,7 +14,11 @@ from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from datetime import timedelta
+from django.utils import timezone
 from agenda.models import Veterinario
+from nucleo.security import registrar_auditoria, validar_fortaleza_password
+from nucleo.totp import verificar_totp
 from .forms import CrearProfesionalForm
 from .models import NovedadPersonal
 from .permissions import EsRootPermission, es_root
@@ -130,10 +134,20 @@ class UsuarioViewSet(
             'hora_fin': request.data.get('hora_fin') or '18:00',
         }
         form = CrearProfesionalForm(data)
-        if not form.is_valid():
+        pwd_err = validar_fortaleza_password(data['password'])
+        if not form.is_valid() or pwd_err:
             errores = {field: [str(err) for err in errs] for field, errs in form.errors.items()}
+            if pwd_err:
+                errores.setdefault('password', []).append(pwd_err)
             return Response(errores, status=status.HTTP_400_BAD_REQUEST)
         nuevo_user = _crear_cuenta_profesional(form.cleaned_data)
+        registrar_auditoria(
+            request,
+            categoria='USUARIOS_RRHH',
+            nivel='INFO',
+            accion=f'Cuenta profesional "{nuevo_user.username}" creada',
+            detalle=f'Rol: {data["rol"]} · RUT: {data["rut"]}',
+        )
         return Response(self.get_serializer(nuevo_user).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'], url_path='toggle-activo')
@@ -147,6 +161,14 @@ class UsuarioViewSet(
             )
         usuario.is_active = not usuario.is_active
         usuario.save(update_fields=['is_active'])
+        if not usuario.is_active:
+            Token.objects.filter(user=usuario).delete()
+        registrar_auditoria(
+            request,
+            categoria='USUARIOS_RRHH',
+            nivel='ADVERTENCIA' if not usuario.is_active else 'INFO',
+            accion=f'Cuenta "{usuario.username}" {"habilitada" if usuario.is_active else "deshabilitada"}',
+        )
         return Response(self.get_serializer(usuario).data)
 
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
@@ -165,6 +187,14 @@ def api_login(request):
 
     espera = _login_bloqueado_segundos(key)
     if espera > 0:
+        registrar_auditoria(
+            request,
+            username_intentado=username,
+            categoria='AUTENTICACION',
+            nivel='CRITICO',
+            accion='Intento de login durante bloqueo anti fuerza bruta',
+            detalle=f'Tiempo restante de bloqueo: {espera}s',
+        )
         return Response(
             {
                 'detail': f'Demasiados intentos fallidos. Cuenta bloqueada temporalmente por {espera} segundos.',
@@ -177,6 +207,14 @@ def api_login(request):
     if user is None or not user.is_active:
         intentos = _registrar_fallo_login(key)
         restantes = max(0, LOGIN_MAX_ATTEMPTS - intentos)
+        registrar_auditoria(
+            request,
+            username_intentado=username,
+            categoria='AUTENTICACION',
+            nivel='CRITICO' if restantes == 0 else 'ADVERTENCIA',
+            accion='Credenciales inválidas en inicio de sesión',
+            detalle=f'Intento {intentos}/{LOGIN_MAX_ATTEMPTS} · Restantes: {restantes}',
+        )
         if restantes == 0:
             return Response(
                 {
@@ -191,8 +229,47 @@ def api_login(request):
         )
 
     _limpiar_fallos_login(key)
-    token, _ = Token.objects.get_or_create(user=user)
-    return Response({'token': token.key, 'user': UsuarioSerializer(user).data})
+    cfg_2fa = getattr(user, 'config_2fa', None)
+    if cfg_2fa is not None and cfg_2fa.habilitado:
+        codigo_2fa = (request.data.get('codigo_2fa') or '').strip()
+        if not codigo_2fa:
+            return Response(
+                {
+                    'requires_2fa': True,
+                    'detail': 'Cuenta protegida con Segundo Factor (2FA). Ingresa el PIN de 6 dígitos de tu autenticador.',
+                },
+                status=status.HTTP_202_ACCEPTED,
+            )
+        ok_2fa, paso_usado = verificar_totp(cfg_2fa.secreto_base32, codigo_2fa, cfg_2fa.ultimo_paso_totp)
+        if not ok_2fa:
+            registrar_auditoria(
+                request,
+                usuario=user,
+                categoria='AUTENTICACION',
+                nivel='ADVERTENCIA',
+                accion=f'Código 2FA inválido o reutilizado ({user.username})',
+            )
+            return Response(
+                {'detail': 'Código 2FA de 6 dígitos inválido o expirado. Verifica tu app autenticadora.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        cfg_2fa.ultimo_paso_totp = paso_usado
+        cfg_2fa.save(update_fields=['ultimo_paso_totp', 'actualizado_en'])
+
+    ttl_hours = int(getattr(settings, 'TOKEN_TTL_HOURS', 12) or 12)
+    token, created = Token.objects.get_or_create(user=user)
+    if not created and ttl_hours > 0 and token.created < timezone.now() - timedelta(hours=ttl_hours):
+        token.delete()
+        token = Token.objects.create(user=user)
+    registrar_auditoria(
+        request,
+        usuario=user,
+        categoria='AUTENTICACION',
+        nivel='INFO',
+        accion=f'Inicio de sesión exitoso ({user.username})',
+        detalle='Rol Root' if user.is_superuser else 'Rol Equipo Clínico',
+    )
+    return Response({'token': token.key, 'user': UsuarioSerializer(user).data, 'token_ttl_hours': ttl_hours})
 
 
 class NovedadPersonalViewSet(
@@ -209,12 +286,28 @@ class NovedadPersonalViewSet(
     permission_classes = [EsRootPermission]
 
     def perform_create(self, serializer):
-        serializer.save(registrado_por=self.request.user)
+        novedad = serializer.save(registrado_por=self.request.user)
+        if novedad.tipo in ('RENUNCIA', 'DESPIDO'):
+            Token.objects.filter(user=novedad.usuario).delete()
+        registrar_auditoria(
+            self.request,
+            categoria='USUARIOS_RRHH',
+            nivel='ADVERTENCIA' if novedad.tipo in ('RENUNCIA', 'DESPIDO', 'FALTA') else 'INFO',
+            accion=f'Novedad laboral {novedad.get_tipo_display()} — {novedad.usuario.username}',
+            detalle=f'{novedad.fecha_inicio} {novedad.hora_inicio} · {novedad.observaciones}',
+        )
 
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def api_logout(request):
     """Revoke the active DRF token for the authenticated user."""
+    registrar_auditoria(
+        request,
+        usuario=request.user,
+        categoria='AUTENTICACION',
+        nivel='INFO',
+        accion=f'Cierre de sesión ({request.user.username})',
+    )
     Token.objects.filter(user=request.user).delete()
     return Response({'detail': 'Sesión cerrada correctamente.'})

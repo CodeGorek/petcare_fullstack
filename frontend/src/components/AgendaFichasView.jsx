@@ -10,13 +10,14 @@ import {
   MessageCircle,
   Plus,
   Printer,
+  QrCode,
   Scale,
   Stethoscope,
   Thermometer,
   X,
   XCircle,
 } from 'lucide-react';
-import { apiRequest, whatsappUrl } from '../api.js';
+import { apiDownloadBlob, apiRequest, whatsappUrl } from '../api.js';
 import { EstadoBadge, Panel, SearchBar, btnEmerald, inputCls } from './UiParts.jsx';
 
 export function AgendaView({ token, mascotas = [], veterinarios = [], citas = [], onCreate, onPatch }) {
@@ -224,8 +225,20 @@ export function AgendaView({ token, mascotas = [], veterinarios = [], citas = []
   );
 }
 
-export function FichasView({ mascotas = [], veterinarios = [], lotes = [], fichas = [], onCreate }) {
+export function FichasView({ token = '', mascotas = [], veterinarios = [], lotes = [], fichas = [], onCreate, onNotify }) {
   const [fichaModal, setFichaModal] = useState(null);
+
+  async function descargarRecetaQr(ficha) {
+    try {
+      const res = await apiDownloadBlob(`/fichas/${ficha.id}/receta-pdf/`, {
+        token,
+        fallbackFilename: `receta_RX_${ficha.id}.pdf`,
+      });
+      onNotify?.('ok', `Receta médica con código QR descargada: ${res.filename}`);
+    } catch (err) {
+      onNotify?.('error', err.message);
+    }
+  }
   const [form, setForm] = useState({
     mascota: '',
     veterinario: '',
@@ -270,7 +283,14 @@ export function FichasView({ mascotas = [], veterinarios = [], lotes = [], ficha
                 <p className="text-xs text-slate-300">Paciente: {fichaModal.mascota_nombre} · Dr(a). {fichaModal.veterinario_nombre}</p>
               </div>
               <div className="flex items-center gap-2">
-                <button onClick={() => window.print()} className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 font-semibold cursor-pointer">
+                <button
+                  type="button"
+                  onClick={() => descargarRecetaQr(fichaModal)}
+                  className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" /> Receta PDF + QR
+                </button>
+                <button onClick={() => window.print()} className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 font-semibold cursor-pointer">
                   <Printer className="w-3.5 h-3.5" /> Imprimir
                 </button>
                 <button onClick={() => setFichaModal(null)} className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer">
@@ -382,7 +402,14 @@ export function FichasView({ mascotas = [], veterinarios = [], lotes = [], ficha
                   </td>
                   <td className="px-4 py-3 text-slate-700">{f.diagnostico}</td>
                   <td className="px-4 py-3 font-mono text-xs text-emerald-700">{f.lote_fefo_info || '—'}</td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => descargarRecetaQr(f)}
+                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 font-bold cursor-pointer"
+                    >
+                      <QrCode className="w-3.5 h-3.5" /> Receta QR
+                    </button>
                     <button
                       onClick={() => setFichaModal(f)}
                       className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 font-semibold cursor-pointer"

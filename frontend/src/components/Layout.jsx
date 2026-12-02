@@ -1,16 +1,21 @@
 import { useState } from 'react';
 import {
+  Activity,
   BellRing,
   CalendarClock,
   CreditCard,
   Database,
   ExternalLink,
+  FileSpreadsheet,
+  FileUp,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   PawPrint,
   Pill,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Stethoscope,
   Users,
@@ -28,6 +33,7 @@ const NAV_ITEMS = [
       { id: 'agenda', label: 'Agenda Médica', icon: CalendarClock },
       { id: 'fichas', label: 'Fichas Clínicas', icon: Stethoscope },
       { id: 'recordatorios', label: 'Vacunas y Controles', icon: BellRing },
+      { id: 'hospitalizacion', label: 'Hospitalización y Firmas', icon: Activity },
     ],
   },
   {
@@ -38,15 +44,27 @@ const NAV_ITEMS = [
     ],
   },
   {
-    section: 'Administración',
+    section: 'Administración y Seguridad',
     adminOnly: true,
     items: [
       { id: 'usuarios', label: 'Usuarios y Personal', icon: Users, adminOnly: true },
+      { id: 'seguridad', label: 'Ciberseguridad y Auditoría', icon: ShieldAlert, adminOnly: true },
     ],
   },
 ];
 
-export default function Layout({ modulo, setModulo, user, health, refreshing, onLogout, onRefresh, children }) {
+export default function Layout({
+  modulo,
+  setModulo,
+  routeHash = '',
+  user,
+  health,
+  refreshing,
+  onLogout,
+  onRefresh,
+  onOpenReportes,
+  children,
+}) {
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [logoFallback, setLogoFallback] = useState(false);
   const esRoot = Boolean(user?.is_superuser);
@@ -139,8 +157,17 @@ export default function Layout({ modulo, setModulo, user, health, refreshing, on
         )}
       </div>
 
-      <div className="p-4 border-t border-white/10 bg-slate-950/50">
-        <div className="flex items-center justify-between gap-2 mb-3">
+      <div className="p-4 border-t border-white/10 bg-slate-950/50 space-y-2.5">
+        {routeHash && (
+          <div
+            className="px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2 text-[10px] font-mono text-emerald-300"
+            title={`Ruta hacheada activa: /s/${routeHash}`}
+          >
+            <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
+            <span className="truncate">Hash: /s/{routeHash.slice(0, 12)}…</span>
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center justify-center text-xs font-bold uppercase shrink-0">
               {(user?.username || 'A').slice(0, 2)}
@@ -202,7 +229,25 @@ export default function Layout({ modulo, setModulo, user, health, refreshing, on
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenReportes?.('exportar')}
+              className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer"
+              title="Exportar datos ordenados a Excel (.xlsx) o PDF (.pdf)"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Exportar Excel / PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenReportes?.('importar')}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition cursor-pointer"
+              title="Importar y verificar documento clínico PDF"
+            >
+              <FileUp className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="hidden sm:inline">Importar PDF</span>
+            </button>
             <span
               className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full ${
                 health?.status === 'ok'
@@ -211,7 +256,7 @@ export default function Layout({ modulo, setModulo, user, health, refreshing, on
               }`}
             >
               <Database className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{health?.status === 'ok' ? 'RDS + Backend Activos' : 'Sin conexión'}</span>
+              <span className="hidden md:inline">{health?.status === 'ok' ? 'RDS Activo' : 'Sin conexión'}</span>
             </span>
             <button
               onClick={onRefresh}
@@ -219,7 +264,7 @@ export default function Layout({ modulo, setModulo, user, health, refreshing, on
               className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>Actualizar</span>
+              <span className="hidden sm:inline">Actualizar</span>
             </button>
           </div>
         </header>

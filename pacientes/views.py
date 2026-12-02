@@ -6,7 +6,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from rest_framework import status, viewsets
@@ -15,6 +15,8 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from nucleo.documentos_qr import generar_carnet_vacunas_pdf_qr
+from nucleo.security import registrar_auditoria, validar_firma_imagen
 from .forms import MascotaForm, TutorForm
 from .models import Mascota, Tutor
 from .serializers import MascotaSerializer, TutorSerializer
@@ -158,6 +160,16 @@ class MascotaViewSet(viewsets.ModelViewSet):
             )
 
         data = archivo.read()
+        firma_ok, motivo_firma = validar_firma_imagen(data, ext)
+        if not firma_ok:
+            registrar_auditoria(
+                request,
+                categoria='UPLOAD_SEGURIDAD',
+                nivel='CRITICO',
+                accion='Archivo de imagen rechazado por inspección binaria (Magic Bytes)',
+                detalle=f'Paciente #{mascota.pk} · Archivo: {Path(archivo.name).name[:80]} · Motivo: {motivo_firma}',
+            )
+            return Response({'detail': motivo_firma}, status=status.HTTP_400_BAD_REQUEST)
         content_type = getattr(archivo, 'content_type', None) or mimetypes.guess_type(archivo.name)[0] or 'image/jpeg'
 
         carpeta = Path(settings.MEDIA_ROOT) / 'mascotas'
@@ -222,3 +234,22 @@ class MascotaViewSet(viewsets.ModelViewSet):
             'chip_consultado': chip,
             'mascota': self.get_serializer(mascota).data,
         })
+
+    @action(detail=True, methods=['get'], url_path='carnet-vacunas-pdf')
+    def carnet_vacunas_pdf(self, request, pk=None):
+        """Download an official QR-verified vaccination and preventive care PDF card for a pet."""
+        mascota = self.get_object()
+        verify_url = request.build_absolute_uri(reverse('api_verificar_documento_qr'))
+        pdf_bytes, sha256_hex, filename, _ = generar_carnet_vacunas_pdf_qr(mascota, verify_url)
+        registrar_auditoria(
+            request,
+            categoria='EXPORTACION',
+            nivel='INFO',
+            accion=f'Carnet sanitario de vacunación QR emitido ({mascota.nombre})',
+            detalle=f'SHA-256: {sha256_hex[:16]}...',
+        )
+        resp = HttpResponse(pdf_bytes, content_type='application/pdf')
+        resp['Content-Disposition'] = f'attachment; filename="{filename}"'
+        resp['X-Integrity-SHA256'] = sha256_hex
+        return resp
+

@@ -18,6 +18,7 @@ from rest_framework.response import Response
 
 from agenda.models import FichaClinica
 from farmacia.models import LoteMedicamento
+from nucleo.security import registrar_auditoria
 from usuarios.permissions import EsRootPermission
 from .forms import PrecioMedicamentoForm, ServicioCuentaForm, ServicioForm
 from .models import CuentaAtencion, DetalleCuenta, PagoWebpay, ServicioClinico
@@ -372,6 +373,13 @@ class CuentaAtencionViewSet(viewsets.ReadOnlyModelViewSet):
             if error_info:
                 _, texto = error_info
                 return Response({'detail': texto}, status=code)
+        registrar_auditoria(
+            request,
+            categoria='FINANZAS',
+            nivel='INFO',
+            accion=f'Transacción Webpay iniciada para Cuenta #{cuenta.pk}',
+            detalle=f'Orden {pago.orden_compra} · Monto ${pago.monto:,} CLP',
+        )
         return Response(
             {
                 'pago_id': pago.pk,

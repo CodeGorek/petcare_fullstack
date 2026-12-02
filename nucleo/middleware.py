@@ -4,6 +4,21 @@ from threading import Lock
 from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 
+from nucleo.security import registrar_auditoria
+
+
+SUSPICIOUS_PATH_MARKERS = (
+    '/.env',
+    '/.git',
+    '/wp-admin',
+    '/wp-login',
+    '/phpmyadmin',
+    '/etc/passwd',
+    '../',
+    '..\\',
+    '<script',
+)
+
 
 class SimpleCorsMiddleware:
     """Attach explicit CORS headers when CORS_ALLOWED_ORIGINS is configured."""
@@ -26,6 +41,7 @@ class SimpleCorsMiddleware:
             response['Access-Control-Allow-Credentials'] = 'true'
             response['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
             response['Access-Control-Allow-Headers'] = 'Authorization, Content-Type, X-CSRFToken'
+            response['Access-Control-Expose-Headers'] = 'Content-Disposition, X-Integrity-SHA256'
             response['Vary'] = 'Origin'
         return response
 
@@ -57,3 +73,58 @@ class RateLimitMiddleware:
                     )
                 bucket.append(now)
         return self.get_response(request)
+
+
+class SecurityHeadersMiddleware:
+    """Enforce defense-in-depth HTTP headers, anti-caching for clinical APIs, and WAF path-probe logging."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        raw_path = (request.get_full_path() or request.path or '').lower()
+        if any(marker in raw_path for marker in SUSPICIOUS_PATH_MARKERS):
+            registrar_auditoria(
+                request,
+                categoria='WAF_ALERTA',
+                nivel='CRITICO',
+                accion='Sondeo de ruta o parámetro malicioso bloqueado',
+                detalle=f'Método {request.method} bloqueado por regla WAF en {request.path[:180]}',
+            )
+            if request.path.startswith('/api/'):
+                response = JsonResponse(
+                    {'detail': 'Ruta bloqueada por políticas de ciberseguridad (404).', 'codigo': 'WAF_BLOCK_404'},
+                    status=404,
+                )
+            else:
+                response = HttpResponse('404 - Recurso no disponible.', status=404, content_type='text/plain; charset=utf-8')
+        else:
+            response = self.get_response(request)
+
+        response.setdefault('X-Content-Type-Options', 'nosniff')
+        response.setdefault('X-Frame-Options', 'DENY')
+        response.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+        response.setdefault('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=(self), usb=()')
+        response.setdefault('Cross-Origin-Opener-Policy', 'same-origin')
+
+        is_api = request.path.startswith('/api/')
+        if is_api:
+            response['Content-Security-Policy'] = (
+                "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; "
+                "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+            )
+            if '/ver-foto/' not in request.path:
+                response['Cache-Control'] = 'no-store, no-cache, must-revalidate, private'
+                response['Pragma'] = 'no-cache'
+        else:
+            response.setdefault(
+                'Content-Security-Policy',
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+                "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com data:; "
+                "img-src 'self' https: data: blob:; "
+                "frame-ancestors 'none'; base-uri 'self'",
+            )
+
+        return response

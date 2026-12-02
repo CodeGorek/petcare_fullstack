@@ -1,7 +1,15 @@
 from django.contrib import admin
 from django.utils.html import format_html
 
-from .models import CitaMedica, FichaClinica, RecordatorioVacuna, Veterinario
+from .models import (
+    CanilHospitalizacion,
+    CitaMedica,
+    ConsentimientoQuirurgico,
+    FichaClinica,
+    Hospitalizacion,
+    RecordatorioVacuna,
+    Veterinario,
+)
 
 
 @admin.register(Veterinario)
@@ -42,3 +50,22 @@ class RecordatorioVacunaAdmin(admin.ModelAdmin):
         }
         color, texto = mapa.get(est, ('#6c757d', est))
         return format_html('<span style="background:{}; color:#fff; padding:3px 8px; border-radius:6px; font-weight:bold;">{}</span>', color, texto)
+
+
+@admin.register(CanilHospitalizacion)
+class CanilHospitalizacionAdmin(admin.ModelAdmin):
+    list_display = ('codigo', 'nombre', 'zona', 'capacidad_kg', 'estado')
+    list_filter = ('zona', 'estado')
+
+
+@admin.register(Hospitalizacion)
+class HospitalizacionAdmin(admin.ModelAdmin):
+    list_display = ('mascota', 'canil', 'veterinario', 'nivel_cuidado', 'activa', 'fecha_ingreso', 'fecha_alta')
+    list_filter = ('activa', 'nivel_cuidado')
+
+
+@admin.register(ConsentimientoQuirurgico)
+class ConsentimientoQuirurgicoAdmin(admin.ModelAdmin):
+    list_display = ('id', 'mascota', 'procedimiento', 'nombre_firmante', 'rut_firmante', 'firmado_en')
+    readonly_fields = ('sha256_sello', 'ip_firmante', 'firmado_en')
+

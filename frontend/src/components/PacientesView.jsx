@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  Activity,
   Camera,
   Cpu,
   FolderOpen,
@@ -11,14 +12,108 @@ import {
   Plus,
   Power,
   Printer,
+  QrCode,
   Search,
   Upload,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { apiRequest, apiUploadFile, resolveMediaUrl, validarEmail, validarRutChileno, whatsappUrl } from '../api.js';
+import { apiDownloadBlob, apiRequest, apiUploadFile, resolveMediaUrl, validarEmail, validarRutChileno, whatsappUrl } from '../api.js';
 import { EstadoBadge, Panel, SearchBar, btnEmerald, inputCls } from './UiParts.jsx';
+
+function CurvaSignosVitalesSVG({ fichas = [], pesoActual }) {
+  const ordenadas = [...fichas].sort(
+    (a, b) => new Date(a.fecha_atencion || 0).getTime() - new Date(b.fecha_atencion || 0).getTime()
+  );
+  const puntos = ordenadas.map((f, idx) => ({
+    etiqueta: f.fecha_atencion ? new Date(f.fecha_atencion).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit' }) : `#${idx + 1}`,
+    peso: Number(f.peso_registrado || pesoActual || 0),
+    temp: Number(f.temperatura_c || 38.5),
+  }));
+
+  if (puntos.length === 0) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
+        Emite al menos una Ficha Clínica para graficar la evolución de peso (kg) y temperatura (°C).
+      </div>
+    );
+  }
+
+  const W = 560;
+  const H = 155;
+  const padX = 44;
+  const padY = 26;
+  const innerW = W - padX * 2;
+  const innerH = H - padY * 2;
+
+  const pesos = puntos.map((p) => p.peso);
+  const minP = Math.min(...pesos) * 0.92;
+  const maxP = Math.max(...pesos) * 1.08 + 0.2;
+  const rangoP = Math.max(0.5, maxP - minP);
+
+  const coords = puntos.map((p, idx) => {
+    const x = puntos.length === 1 ? W / 2 : padX + (idx / (puntos.length - 1)) * innerW;
+    const y = padY + innerH - ((p.peso - minP) / rangoP) * innerH;
+    return { ...p, x, y };
+  });
+
+  const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ');
+  const deltaPeso = puntos.length >= 2 ? (puntos[puntos.length - 1].peso - puntos[0].peso).toFixed(2) : '0.00';
+
+  return (
+    <div className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-white to-emerald-50/40 p-4 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Activity className="w-4 h-4 text-emerald-600" />
+          <h4 className="font-bold text-slate-900 text-xs sm:text-sm">
+            Curva Histórica de Evolución Clínica (Peso kg y Temperatura °C)
+          </h4>
+        </div>
+        <div className="flex items-center gap-2 text-[11px] font-mono">
+          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+            Último: {puntos[puntos.length - 1].peso} kg
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
+            Variación: {Number(deltaPeso) >= 0 ? `+${deltaPeso}` : deltaPeso} kg
+          </span>
+        </div>
+      </div>
+
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-36 overflow-visible">
+        <line x1={padX} y1={padY} x2={W - padX} y2={padY} stroke="#e2e8f0" strokeDasharray="4 4" />
+        <line x1={padX} y1={padY + innerH / 2} x2={W - padX} y2={padY + innerH / 2} stroke="#e2e8f0" strokeDasharray="4 4" />
+        <line x1={padX} y1={H - padY} x2={W - padX} y2={H - padY} stroke="#cbd5e1" />
+
+        {coords.length > 1 && (
+          <polyline
+            fill="none"
+            stroke="#059669"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={polyline}
+          />
+        )}
+
+        {coords.map((c, idx) => {
+          const fiebre = c.temp >= 39.2;
+          return (
+            <g key={`${c.etiqueta}-${idx}`}>
+              <circle cx={c.x} cy={c.y} r="5.5" fill={fiebre ? '#e11d48' : '#10b981'} stroke="#ffffff" strokeWidth="2" />
+              <text x={c.x} y={c.y - 10} textAnchor="middle" fontSize="10" fontWeight="700" fill="#0f172a">
+                {c.peso}kg · {c.temp}°C
+              </text>
+              <text x={c.x} y={H - 8} textAnchor="middle" fontSize="9.5" fill="#64748b">
+                {c.etiqueta}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
 
 export default function PacientesView({
   token = '',
@@ -273,7 +368,24 @@ export default function PacientesView({
                     <MessageCircle className="w-3.5 h-3.5" /> WhatsApp Tutor
                   </a>
                 )}
-                <button onClick={() => window.print()} className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 font-semibold cursor-pointer">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await apiDownloadBlob(`/mascotas/${mascotaExp.id}/carnet-vacunas-pdf/`, {
+                        token,
+                        fallbackFilename: `carnet_${mascotaExp.nombre}.pdf`,
+                      });
+                      onNotify?.('ok', `Carnet sanitario con código QR descargado: ${res.filename}`);
+                    } catch (err) {
+                      onNotify?.('error', err.message);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 font-bold cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" /> Carnet QR PDF
+                </button>
+                <button onClick={() => window.print()} className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 font-semibold cursor-pointer">
                   <Printer className="w-3.5 h-3.5" /> Imprimir
                 </button>
                 <button onClick={() => setExpedienteMascota(null)} className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer">
@@ -319,6 +431,8 @@ export default function PacientesView({
                   <strong>Alergias / Observaciones:</strong> {mascotaExp.alergias_conocidas}
                 </div>
               )}
+
+              <CurvaSignosVitalesSVG fichas={fichasExp} pesoActual={mascotaExp.peso_kg} />
 
               <div>
                 <h4 className="font-bold text-slate-800 mb-2">Fichas Clínicas ({fichasExp.length})</h4>
